@@ -153,6 +153,9 @@ dialog .grid{display:grid;gap:10px}
 .pnote{font-size:13px;color:var(--mut);margin:12px 0 0}
 @media (prefers-reduced-motion:reduce){.dc .arc{transition:none}}
 .tools{display:flex;gap:6px;margin-inline-start:auto}
+.savedot{align-self:center;font-weight:700;font-size:14px;color:light-dark(#0a7a3d,#4ade80);opacity:0;transform:scale(.6);transition:opacity .3s,transform .3s}
+.savedot.on{opacity:1;transform:scale(1)}
+.warn{color:var(--acc)}
 .lang{display:grid;place-items:center;color:var(--ink);flex:none;min-width:44px;height:40px;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:0 10px;font-weight:700;font-size:14px}
 :root[dir=ltr] .big{text-align:left}
 @media (max-width:430px){header .wrap{flex-wrap:wrap;row-gap:8px}.month{order:3;width:100%;justify-content:space-between}}
@@ -201,7 +204,7 @@ dialog[open]{animation:pop .28s ease}
 <header><div class="wrap">
   <h1 data-i="app">مصروفي</h1>
   <button id="installBtn" class="btn pri" hidden style="min-height:40px;padding:4px 12px;font-size:14px" data-i="install">ثبّت التطبيق</button>
-  <div class="tools"><button id="profBtn" class="lang av" aria-label="الحسابات" data-al="profiles" hidden></button><button id="langBtn" class="lang" aria-label="English">EN</button><button id="themeBtn" class="lang" aria-label="الوضع الليلي"></button></div>
+  <div class="tools"><span id="saveDot" class="savedot" aria-hidden="true">✓</span><button id="profBtn" class="lang av" aria-label="الحسابات" data-al="profiles" hidden></button><button id="langBtn" class="lang" aria-label="English">EN</button><button id="themeBtn" class="lang" aria-label="الوضع الليلي"></button></div>
   <div class="month"><button id="mPrev" data-al="mPrev" aria-label="الشهر السابق">›</button><span id="mLabel"></span><button id="mNext" data-al="mNext" aria-label="الشهر الجاي">‹</button></div>
 </div>
 <div class="wrap"><div id="listBar" class="chips listbar" role="group" data-al="lists" aria-label="القوائم" hidden></div></div>
@@ -359,12 +362,14 @@ dialog[open]{animation:pop .28s ease}
     <div class="card">
       <h2 data-i="yourData">بياناتك</h2>
       <p class="muted" id="storeNote"></p>
+      <p class="muted" id="bkAge"></p>
       <div class="row">
         <button id="exportJson" class="btn pri" data-i="backup">نسخة احتياطية</button>
         <label class="btn" for="importJson" style="display:grid;place-items:center;margin:0;cursor:pointer" data-i="restore">رجّع نسخة</label>
         <button id="copyCsv" class="btn" data-i="csv">انسخ البيانات (CSV)</button>
       </div>
       <input id="importJson" type="file" accept=".json,application/json" hidden>
+      <div id="snapList"></div>
     </div>
   </section>
 </main>
@@ -541,6 +546,14 @@ const T={
  profNameQ:['شنو الاسم الجديد؟','New name?'],hello:[n=>'هلا '+n,n=>'Hi '+n],
  impSub:['اختار شنو ترجّع من النسخة. إذا الحساب موجود، تنضاف السجلات اللي ناقصة بس.','Choose what to restore. If the account exists, only missing records are added.'],
  impAll:['رجّع الكل','Restore all'],impOne:['رجّع','Restore'],impRec:[n=>n+' سجل',n=>n+' records'],
+ lsFull:['ما انحفظ! ذاكرة المتصفح مليانة. سوّ نسخة احتياطية.','Not saved! Browser storage is full. Make a backup.'],
+ autoSaved:['كل تغيير ينحفظ تلقائياً بالتليفون.','Every change is saved automatically on this phone.'],
+ bkNever:['بعدك ما سويت نسخة احتياطية.','You have not made a backup yet.'],
+ bkAge:[n=>n?'آخر نسخة احتياطية قبل '+n+' يوم.':'آخر نسخة احتياطية اليوم.',n=>n?'Last backup '+n+' days ago.':'Last backup today.'],
+ snapT:['نسخ تلقائية (إذا غلطت، ترجع لبداية يوم):','Automatic copies (if you made a mistake, go back to the start of a day):'],
+ snapBtn:[d=>'رجّع البيانات لبداية '+d,d=>'Restore data to the start of '+d],
+ snapQ:[d=>'ترجع البيانات مثل ما جانت ببداية '+d+'؟ التغييرات اللي بعدها تروح.',d=>'Restore data to how it was at the start of '+d+'? Changes after that will be lost.'],
+ snapDone:['رجعت البيانات','Data restored'],
  tExp:['مصروف','expense'],tInc:['دخل','income'],tSav:['ادخار','saving']
 };
 const t=(k,...a)=>{const v=(T[k]||[k,k])[EN()?1:0];return typeof v==='function'?v(...a):v};
@@ -604,12 +617,24 @@ const lsKey=id=>id==='p0'?'masraf.v1':'masraf.v1.'+id;
 const LS=lsKey(PID);
 const saveProfs=()=>{try{localStorage.setItem('masraf.profiles',JSON.stringify(PROFS));localStorage.setItem('masraf.prof',PID)}catch(e){}};
 const lsLoad=()=>{try{return JSON.parse(localStorage.getItem(LS))||{}}catch(e){return{}}};
-const lsSave=()=>{try{localStorage.setItem(LS,JSON.stringify({exp:S.exp,inc:S.inc,sav:S.sav,debt:S.debt,set:S.set}))}catch(e){}};
+const SNAP='masraf.snap.'+PID;
+const snaps=()=>{try{const a=JSON.parse(localStorage.getItem(SNAP));return Array.isArray(a)?a:[]}catch(e){return []}};
+let dotT=0;
+const lsSave=()=>{
+  if(S.mode!=='local')return;
+  const now=JSON.stringify({exp:S.exp,inc:S.inc,sav:S.sav,debt:S.debt,set:S.set});
+  try{
+    const prev=localStorage.getItem(LS);
+    if(prev&&prev!==now){const a=snaps();if(!a.length||a[a.length-1].d!==todayStr()){a.push({d:todayStr(),at:Date.now(),data:prev});while(a.length>3)a.shift();try{localStorage.setItem(SNAP,JSON.stringify(a))}catch(e){a.shift();try{localStorage.setItem(SNAP,JSON.stringify(a))}catch(e2){}}}}
+    localStorage.setItem(LS,now);
+    const d=document.getElementById('saveDot');if(d){d.classList.add('on');clearTimeout(dotT);dotT=setTimeout(()=>d.classList.remove('on'),1400)}
+  }catch(e){toast(t('lsFull'))}
+};
 const P=c=>base+'/lists/'+c;
 async function put(c,o){S[c]={...S[c],[o.id]:o};render();if(db){try{await db.doc(P(c)+'/'+o.id).set(o)}catch(e){toast(t('noSave'))}}else lsSave()}
 async function del(c,id){const n={...S[c]};delete n[id];S[c]=n;render();if(db){try{await db.doc(P(c)+'/'+id).delete()}catch(e){toast(t('noDel'))}}else lsSave()}
 let setTimer=0;
-function saveSet(){render();clearTimeout(setTimer);setTimer=setTimeout(async()=>{if(db){try{await db.doc(base+'/settings').set(JSON.parse(JSON.stringify(S.set)))}catch(e){toast(t('setFail'))}}else lsSave()},400)}
+function saveSet(){render();if(!db){lsSave();return}clearTimeout(setTimer);setTimer=setTimeout(async()=>{try{await db.doc(base+'/settings').set(JSON.parse(JSON.stringify(S.set)))}catch(e){toast(t('setFail'))}},400)}
 
 function banner(t){const b=$('banner');b.textContent=t||'';b.hidden=!t}
 
@@ -1018,6 +1043,8 @@ function renderSave0(){
   const f=document.activeElement;
   if(!$('goalForm').contains(f)){$('gfName').value=g.name||'';$('gfTarget').value=g.target?fmt(g.target):'';$('gfMonthly').value=g.monthly?fmt(g.monthly):''}
   $('storeNote').textContent=S.mode==='db'?t('stDb'):S.mode==='local'?(STANDALONE?t('stSA'):t('stLocal')):t('stConn');
+  if(S.mode==='local'){const lb=+localStorage.getItem('masraf.lastBk')||0;const dd=lb?Math.floor((Date.now()-lb)/864e5):-1;$('bkAge').innerHTML=t('autoSaved')+' '+(dd<0?'<b class="warn">'+t('bkNever')+'</b>':dd>=7?'<b class="warn">'+t('bkAge',dd)+'</b>':t('bkAge',dd));
+    const a=snaps().slice().reverse();$('snapList').innerHTML=a.length?'<p class="muted" style="margin:12px 0 6px">'+t('snapT')+'</p>'+a.map((x,i)=>'<button class="btn" style="min-height:40px;margin:0 0 6px;width:100%" data-snap="'+(a.length-1-i)+'">'+esc(t('snapBtn',dayLbl(x.d)))+'</button>').join(''):''}
   $('exportJson').hidden=!STANDALONE;
 }
 function render(){
@@ -1097,6 +1124,7 @@ $('exportJson').onclick=()=>{
     const data=JSON.stringify({app:'masraf',v:2,at:new Date().toISOString(),profiles:allProfilesData()});
     const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));
     a.download='masrafi-'+todayStr()+'.json';document.body.appendChild(a);a.click();a.remove();
+    try{localStorage.setItem('masraf.lastBk',String(Date.now()))}catch(e){}renderSave();
     toast(t('backupDone'));
   }catch(e){toast(t('backupFail'))}
 };
@@ -1192,7 +1220,7 @@ function renderProfs(){
 }
 $('profBtn').onclick=()=>{renderProfs();$('profDlg').showModal()};
 $('profClose').onclick=()=>$('profDlg').close();
-const openProf=id=>{lsSave();PID=id;saveProfs();location.reload()};
+const openProf=id=>{lsSave();PID=id;saveProfs();(S.mode='leaving',location.reload())};
 $('profForm').addEventListener('submit',e=>{e.preventDefault();const n=$('profName').value.trim();if(!n)return;
   if(PROFS.length===1&&!PROFS[0].name&&!Object.keys(S.exp).length&&!Object.keys(S.inc).length){PROFS[0].name=n.slice(0,30);saveProfs();$('profName').value='';renderProfs();renderProfBtn();toast(t('hello',n));return}
   const p={id:'p'+uid(),name:n.slice(0,30)};PROFS.push(p);saveProfs();openProf(p.id)});
@@ -1201,7 +1229,7 @@ $('profList').addEventListener('click',e=>{
   const r=e.target.closest('[data-pren]');if(r){const p=PROFS.find(x=>x.id===r.dataset.pren);const n=prompt(t('profNameQ'),p.name||'');if(n&&n.trim()){p.name=n.trim().slice(0,30);saveProfs();renderProfs();renderProfBtn()}return}
   const d=e.target.closest('[data-pdel]');if(d){const p=PROFS.find(x=>x.id===d.dataset.pdel);if(!p||!confirm(t('profDelQ',profName(p))))return;
     try{localStorage.removeItem(lsKey(p.id));localStorage.removeItem('masraf.list.'+p.id)}catch(err){}
-    PROFS=PROFS.filter(x=>x.id!==p.id);if(p.id===PID){PID=PROFS[0].id;saveProfs();location.reload();return}saveProfs();renderProfs()}
+    PROFS=PROFS.filter(x=>x.id!==p.id);if(p.id===PID){PID=PROFS[0].id;saveProfs();(S.mode='leaving',location.reload());return}saveProfs();renderProfs()}
 });
 /* backup holds every account on this phone */
 function allProfilesData(){lsSave();return PROFS.map(p=>{let d={};try{d=JSON.parse(localStorage.getItem(lsKey(p.id)))||{}}catch(e){}return {id:p.id,name:p.name,data:d}})}
@@ -1216,11 +1244,20 @@ function mergeInto(pid,d){
 }
 function restoreProfiles(ps){
   lsSave();let n=0;for(const p of ps){if(!PROFS.some(x=>x.id===p.id))PROFS.push({id:p.id,name:p.name||''});else if(p.name&&!PROFS.find(x=>x.id===p.id).name)PROFS.find(x=>x.id===p.id).name=p.name;n+=mergeInto(p.id,p.data||{})}
-  saveProfs();$('impDlg').close();toast(t('restored',n));setTimeout(()=>location.reload(),900);
+  saveProfs();$('impDlg').close();S.mode='leaving';toast(t('restored',n));setTimeout(()=>location.reload(),900);
 }
 $('impList').addEventListener('click',e=>{const b=e.target.closest('[data-imp]');if(!b||!impData)return;restoreProfiles([impData[+b.dataset.imp]])});
 $('impAll').onclick=()=>{if(impData)restoreProfiles(impData)};
 $('impClose').onclick=()=>$('impDlg').close();
+
+/* auto-save safety: save when the app is hidden or closed, ask the browser to keep the data */
+addEventListener('pagehide',()=>{if(S.mode==='local')lsSave()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&S.mode==='local')lsSave()});
+if(STANDALONE)try{navigator.storage?.persist?.()}catch(e){}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-snap]');if(!b)return;const a=snaps();const x=a[+b.dataset.snap];if(!x)return;
+  if(!confirm(t('snapQ',dayLbl(x.d))))return;
+  try{const cur=localStorage.getItem(LS);localStorage.setItem(LS,x.data);a.splice(+b.dataset.snap);a.push({d:todayStr(),at:Date.now(),data:cur});localStorage.setItem(SNAP,JSON.stringify(a.slice(-3)))}catch(err){}
+  (S.mode='leaving',location.reload())});
 
 /* language + theme (saved on this device) */
 function applyLang(){
