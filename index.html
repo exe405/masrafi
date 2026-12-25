@@ -131,6 +131,27 @@ dialog .grid{display:grid;gap:10px}
 .entry .e2 .cat{color:var(--ink);font-weight:600;display:flex;align-items:center;gap:5px}
 .entry .e3{font-size:13px;color:var(--mut)}
 .entry .e3 em{font-style:normal;color:var(--ink)}
+.seg{display:flex;gap:3px;padding:3px;background:var(--field);border-radius:999px;margin:0 0 14px}
+.seg button{flex:1;min-height:38px;border:0;background:none;border-radius:999px;font-weight:600;font-size:14px;color:var(--mut)}
+.seg button[aria-pressed=true]{background:var(--card);color:var(--ink);box-shadow:0 1px 3px #0002}
+.donut{display:grid;grid-template-columns:150px minmax(0,1fr);gap:16px;align-items:center}
+@media (max-width:360px){.donut{grid-template-columns:1fr;justify-items:center}}
+.dc{position:relative;width:150px;height:150px}
+.dc svg{width:150px;height:150px;display:block}
+.dc .arc{fill:none;stroke-width:15;cursor:pointer;transition:stroke-width .2s,opacity .2s}
+.dc .arc.on{stroke-width:19}
+.dc .arc.dim{opacity:.3}
+.dc .mid{position:absolute;inset:0;display:grid;place-content:center;text-align:center;pointer-events:none;padding:0 30px}
+.dc .mid b{font-size:30px;line-height:1;font-weight:700;direction:ltr}
+.dc .mid span{font-size:13px;color:var(--mut);margin-top:4px;line-height:1.2}
+.lg{display:grid;gap:2px;width:100%}
+.lg button{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center;border:0;background:none;border-radius:10px;padding:7px 8px;text-align:start;min-height:44px}
+.lg button[aria-pressed=true]{background:var(--field)}
+.lg .nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lg .nm small{display:block;font-weight:400;color:var(--mut);font-size:12px}
+.lg b{font-size:16px;direction:ltr}
+.pnote{font-size:13px;color:var(--mut);margin:12px 0 0}
+@media (prefers-reduced-motion:reduce){.dc .arc{transition:none}}
 .tools{display:flex;gap:6px;margin-inline-start:auto}
 .lang{display:grid;place-items:center;color:var(--ink);flex:none;min-width:44px;height:40px;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:0 10px;font-weight:700;font-size:14px}
 :root[dir=ltr] .big{text-align:left}
@@ -170,6 +191,12 @@ dialog .grid{display:grid;gap:10px}
         <div><span data-i="toSave">للادخار</span><b id="hSaved">0</b></div>
       </div>
       <p class="daily" id="hDaily"></p>
+    </div>
+
+    <div class="card">
+      <h2 data-i="pieT">نسب الشهر</h2>
+      <div class="seg" role="group" data-al="pieT" aria-label="نسب الشهر"><button data-pm="inc" aria-pressed="true" data-i="pInc">من الدخل</button><button data-pm="cats" aria-pressed="false" data-i="pCats">حسب الأقسام</button></div>
+      <div id="pie"></div>
     </div>
 
     <div class="card"><h2 data-i="where">وين راحت فلوسك</h2><div id="catBars"></div></div>
@@ -362,6 +389,11 @@ const T={
  backupDone:['انحفظت النسخة بالتنزيلات. ابعثها لنفسك بتلكرام أو حطها بدرايف','Backup saved to Downloads. Send it to yourself on Telegram or put it on Drive'],backupFail:['ما كدرت أسوي النسخة','Could not create the backup'],
  restored:[n=>'رجعت '+n+' سجل من النسخة',n=>'Restored '+n+' records from the backup'],badFile:['هذا الملف مو نسخة من مصروفي','This file is not a Masrafi backup'],
  installed:['انضاف التطبيق لشاشتك','App added to your home screen'],
+ pieT:['نسب الشهر','This month in percentages'],pInc:['من الدخل','Of income'],pCats:['حسب الأقسام','By category'],pLeft:['الباقي','Left'],
+ pNoInc:['ما مسجل دخل لهالشهر، فالنسب محسوبة من الصرف والادخار بس.','No income logged this month, so the percentages only cover spending and savings.'],
+ pOver:['الصرف والادخار طلعوا أكثر من دخلك، فالنسب محسوبة من مجموعهم.','Spending and savings are more than your income, so the percentages are of their total.'],
+ pEmpty:['سجّل مصاريف أو دخل حتى تطلع الدائرة.','Log expenses or income to see the chart.'],pOfInc:['من دخلك','of your income'],pOfSp:['من الصرف','of spending'],
+ pTap:['اضغط على أي لون حتى تشوف نسبته.','Tap any color to see its share.'],
  tExp:['مصروف','expense'],tInc:['دخل','income'],tSav:['ادخار','saving']
 };
 const t=(k,...a)=>{const v=(T[k]||[k,k])[EN()?1:0];return typeof v==='function'?v(...a):v};
@@ -689,6 +721,7 @@ function renderHome(md){
   const over=S.set.cats.filter(c=>c.budget>0&&sum(md.exp.filter(x=>x.cat===c.id))>c.budget);
   if(over.length)daily+=`<br>${t('overBud')}${over.map(c=>esc(cN(c))).join(t('sep'))}.`;
   $('hDaily').innerHTML=daily;
+  renderPie(md);
 
   const rows=S.set.cats.map(c=>({c,s:sum(md.exp.filter(x=>x.cat===c.id))})).filter(r=>r.s>0||r.c.budget>0);
   const orphan=sum(md.exp.filter(x=>!S.set.cats.some(c=>c.id===x.cat)));
@@ -699,6 +732,36 @@ function renderHome(md){
   const rec=md.exp.slice().sort(byNew).slice(0,5);
   $('recent').innerHTML=rec.length?rec.map(entryRow).join(''):`<div class="empty">${t('firstExp')}</div>`;
 }
+S.pie='inc';S.pieSel=null;
+const pctTxt=p=>p>0&&p<1?'<1%':Math.round(p)+'%';
+function renderPie(md){
+  let segs=[],note='';
+  if(S.pie==='inc'){
+    const left=Math.max(0,md.income-md.spent-md.saved);
+    segs=[{k:'spent',n:t('spent'),v:md.spent,c:'#e8251a'},{k:'saved',n:t('toSave'),v:Math.max(0,md.saved),c:'#1f6feb'},{k:'left',n:t('pLeft'),v:left,c:'#9aa5ae'}];
+    if(!md.income&&(md.spent||md.saved))note=t('pNoInc');else if(md.income&&md.spent+md.saved>md.income)note=t('pOver');
+  }else{
+    segs=S.set.cats.map(c=>({k:c.id,n:cN(c),v:sum(md.exp.filter(x=>x.cat===c.id)),c:c.c})).filter(s=>s.v>0).sort((a,b)=>b.v-a.v);
+    const orphan=sum(md.exp.filter(x=>!S.set.cats.some(c=>c.id===x.cat)));if(orphan)segs.push({k:'_del',n:t('delCats').replace(/[:：]\s*$/,''),v:orphan,c:'#64748b'});
+  }
+  segs=segs.filter(s=>s.v>0);
+  const tot=segs.reduce((a,s)=>a+s.v,0);
+  if(!tot){$('pie').innerHTML=`<div class="empty">${t('pEmpty')}</div>`;return}
+  segs.forEach(s=>s.p=s.v/tot*100);
+  if(S.pieSel&&!segs.some(s=>s.k===S.pieSel))S.pieSel=null;
+  const gap=segs.length>1?1.2:0;let acc=0;
+  const arcs=segs.map(s=>{const len=Math.max(.01,s.p-gap);const a=`<circle class="arc${S.pieSel===s.k?' on':S.pieSel?' dim':''}" data-pk="${esc(s.k)}" cx="60" cy="60" r="46" pathLength="100" stroke="${esc(s.c)}" stroke-dasharray="${len} ${100-len}" stroke-dashoffset="${-acc}" transform="rotate(-90 60 60)"><title>${esc(s.n)}: ${pctTxt(s.p)} (${fmt(s.v)} ${t('cur')})</title></circle>`;acc+=s.p;return a}).join('');
+  const sel=segs.find(s=>s.k===S.pieSel)||segs[0];
+  const sub=S.pie==='inc'?(md.income&&md.spent+md.saved<=md.income?t('pOfInc'):''):t('pOfSp');
+  const aria=segs.map(s=>s.n+' '+pctTxt(s.p)).join(t('sep'));
+  $('pie').innerHTML=`<div class="donut"><div class="dc"><svg viewBox="0 0 120 120" role="img" aria-label="${esc(aria)}"><circle cx="60" cy="60" r="46" fill="none" stroke="var(--field)" stroke-width="15"/>${arcs}</svg><div class="mid"><b>${pctTxt(sel.p)}</b><span>${esc(sel.n)}${sub?' '+sub:''}</span></div></div>
+    <div class="lg">${segs.map(s=>`<button data-pk="${esc(s.k)}" aria-pressed="${S.pieSel===s.k}"><i class="dot" style="background:${esc(s.c)}"></i><span class="nm">${esc(s.n)}<small>${fmt(s.v)} ${t('cur')}</small></span><b>${pctTxt(s.p)}</b></button>`).join('')}</div></div>
+    <p class="pnote">${note?esc(note)+' ':''}${segs.length>1?t('pTap'):''}</p>`;
+}
+document.addEventListener('click',e=>{
+  const m=e.target.closest('[data-pm]');if(m){S.pie=m.dataset.pm;S.pieSel=null;document.querySelectorAll('[data-pm]').forEach(b=>b.setAttribute('aria-pressed',b===m));renderPie(monthData(S.month));return}
+  const k=e.target.closest('[data-pk]');if(k){S.pieSel=S.pieSel===k.dataset.pk?null:k.dataset.pk;renderPie(monthData(S.month))}
+});
 const tm=ts=>{if(!ts)return '';const d=new Date(ts);let h=d.getHours();const ap=EN()?(h<12?'AM':'PM'):(h<12?'الصبح':h<17?'الظهر':'بالليل');h=h%12||12;return h+':'+pad(d.getMinutes())+' '+ap};
 const entryRow=x=>{const c=cat(x.cat);
   return `<button class="entry" style="--c:${esc(c.c)}" data-edit="${esc(x.id)}">
